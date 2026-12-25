@@ -1,0 +1,309 @@
+"""Link syntax facts against the complete path and declaration indexes."""
+
+import hashlib
+import posixpath as posix
+from collections import Counter, defaultdict
+
+import networkx as nx
+
+from . import VERSION
+
+
+def uid(*parts):
+    return hashlib.sha256(repr(parts).encode()).hexdigest()[:24]
+
+
+def resolve_path(files, path, module, py, aliases):
+    if py:
+        levels = len(module) - len(module.lstrip("."))
+        base = posix.dirname(path) if levels else ""
+        base = posix.join(base, "../" * (levels - 1), module[levels:].replace(".", "/"))
+        return next(
+            (
+                posix.normpath(base + s)
+                for s in (".py", "/__init__.py", ".pyi")
+                if posix.normpath(base + s) in files
+            ),
+            None,
+        )
+    bases = []
+    if module.startswith("."):
+        bases.append(posix.join(posix.dirname(path), module))
+    for folder, patterns in aliases.items():
+        if folder and not path.startswith(folder + "/"):
+            continue
+        for prefix, target in patterns.items():
+            if module.startswith(prefix):
+                bases.append(posix.join(folder, target + module[len(prefix) :]))
+    for base in bases:
+        for suffix in (
+            "",
+            ".ts",
+            ".tsx",
+            ".js",
+            ".jsx",
+            ".mts",
+            ".cts",
+            ".mjs",
+            ".cjs",
+            ".json",
+            "/index.ts",
+            "/index.tsx",
+            "/index.js",
+            "/index.jsx",
+        ):
+            full = posix.normpath(base + suffix)
+            if full in files:
+                return full
+    return None
+
+
+class Graph:
+    def __init__(self, rid):
+        self.rid = rid
+        self.nodes = {}
+        self.edges = {}
+        self.occurrences: Counter[str] = Counter()
+
+    def record(self, path, line, end, kind, name, status, key, meta):
+        return {
+            "id": key,
+            "repo": self.rid,
+            "path": path,
+            "line": line,
+            "end": end,
+            "kind": kind,
+            "name": name,
+            "status": status,
+            "version": VERSION,
+            "analyzer": "stacklens.static",
+            "meta": meta,
+        }
+
+    def node(self, path, kind, name, line=1, end=None, status="confirmed", **meta):
+        base = uid(self.rid, path, kind, meta.get("q", name))
+        self.occurrences[base] += 1
+        key = uid(base, self.occurrences[base])
+        self.nodes[key] = self.record(path, line, end or line, kind, name, status, key, meta)
+        if len(self.nodes) > 60000:
+            raise ValueError("Graph node limit exceeded")
+        return key
+
+    def edge(self, a, b, kind, path, line=1, status="confirmed", **meta):
+        base = uid(a, b, kind)
+        self.occurrences[base] += 1
+        key = uid(base, self.occurrences[base])
+        self.edges[key] = dict(
+            self.record(path, line, line, kind, kind, status, key, meta), source=a, target=b
+        )
+        if len(self.edges) > 120000:
+            raise ValueError("Graph edge limit exceeded")
+
+
+def build(rid, files, tick):
+    g = Graph(rid)
+    ids = {}
+    symbols = defaultdict(list)
+    aliases = {}
+    models = defaultdict(list)
+    for path, file in files.items():
+        f = file["facts"]
+        ids[path] = g.node(
+            path,
+            "file",
+            posix.basename(path),
+            end=file["text"].count("\n") + 1,
+            language=file["language"],
+            roles=f["roles"],
+            frameworks=f["frameworks"],
+            coverage=file["status"],
+        )
+        if f["aliases"]:
+            aliases[posix.dirname(path)] = f["aliases"]
+        for s in f["symbols"]:
+            key = g.node(path, **s)
+            symbols[path, s["q"]].append(key)
+            g.edge(ids[path], key, "DEFINES", path, s["line"])
+            if s["exported"]:
+                g.edge(
+                    ids[path],
+                    key,
+                    "EXPORTS",
+                    path,
+                    s["line"],
+                    "inferred" if file["language"] == "Python" else "confirmed",
+                )
+            if s.get("default"):
+                symbols[path, "default"].append(key)
+        for model in f["models"]:
+            key = g.node(path, "model", **model)
+            models[model["table"]].append(key)
+            if model["name"] != model["table"]:
+                models[model["name"]].append(key)
+            g.edge(ids[path], key, "DEFINES", path, model["line"])
+            for a in symbols[path, model["name"]]:
+                g.edge(a, key, "MAPS_TO_TABLE", path, model["line"])
+        for pkg in f["packages"]:
+            key = g.node(path, "dependency", **pkg)
+            g.edge(ids[path], key, "DEPENDS_ON", path, pkg.get("line", 1))
+    packages = defaultdict(list)
+    for path, file in files.items():
+        if file["language"] == "Java":
+            packages[file["facts"].get("package", "") + "." + posix.basename(path)[:-5]].append(path)
+    bindings: dict[tuple, list] = defaultdict(list)
+    unknown = {}
+
+    def missing(path, name, line):
+        if (path, name) not in unknown:
+            unknown[path, name] = g.node(path, "unresolved", name, line, status="unresolved")
+        return unknown[path, name]
+
+    def unique(keys):
+        return keys[0] if len(keys) == 1 else None
+
+    def lookup(path, scope, name):
+        while True:
+            local = (scope + "." if scope else "") + name
+            if symbols[path, local]:
+                return unique(symbols[path, local])
+            head, _, tail = name.partition(".")
+            imports = bindings[path, scope, head]
+            if imports:
+                if len(imports) != 1:
+                    return None
+                other, original = imports[0]
+                return unique(symbols[other, ".".join(filter(None, [original, tail]))])
+            if not scope:
+                return None
+            scope = scope.rpartition(".")[0]
+
+    for path, file in files.items():
+        py = file["language"] == "Python"
+        for module, original, alias, line, scope in file["facts"]["imports"]:
+            other = (
+                unique(packages.get(module, []))
+                if file["language"] == "Java"
+                else resolve_path(files, path, module, py, aliases)
+            )
+            if py and original:
+                sub = resolve_path(
+                    files, path, module + ("" if module.endswith(".") else ".") + original, True, aliases
+                )
+                if sub:
+                    other, original = sub, ""
+            if other:
+                bindings[path, scope, alias].append((other, original))
+                target = ids[other]
+            else:
+                target = missing(path, module, line)
+            g.edge(
+                ids[path],
+                target,
+                "IMPORTS",
+                path,
+                line,
+                "confirmed" if other else "unresolved",
+                binding=alias,
+                module=module,
+            )
+    mounts = defaultdict(list)
+    for path, file in files.items():
+        for parent, child, prefix, line in file["facts"]["mounts"]:
+            head, _, tail = child.partition(".")
+            binding = unique(bindings[path, "", head])
+            other, router = (binding[0], tail or binding[1]) if binding else (path, child)
+            mounts[other, router].append((path, parent, prefix, line))
+
+    def prefixes(path, router, visited):
+        if (path, router) in visited or len(visited) > 10:
+            return [("", False, [])]
+        r = files[path]["facts"]["routers"].get(router, {})
+        own = r.get("prefix")
+        parents = mounts[path, router]
+        if not parents:
+            return [(own or "", own is not None and r.get("app", False), [])]
+        result = []
+        for p, par, prefix, line in parents:
+            for start, ok, proof in prefixes(p, par, visited | {(path, router)}):
+                result.append(
+                    (
+                        start + (prefix or "") + (own or ""),
+                        ok and prefix is not None and own is not None,
+                        proof + [[p, line]],
+                    )
+                )
+                if len(result) > 64:
+                    raise ValueError("Router expansion limit exceeded")
+        return result
+
+    for i, (path, file) in enumerate(files.items()):
+        tick("resolving", i, len(files))
+        f = file["facts"]
+        for scope, name, kind, line in f["refs"]:
+            source = unique(symbols[path, scope]) or ids[path]
+            target = lookup(path, scope, name)
+            g.edge(
+                source,
+                target or missing(path, name, line),
+                kind,
+                path,
+                line,
+                "inferred" if target else "unresolved",
+            )
+        for route in f["routes"]:
+            for prefix, ok, proof in prefixes(path, route["router"], set()):
+                full = prefix + (route["url"] or "?")
+                status = "confirmed" if ok and route["url"] is not None else "unresolved"
+                key = g.node(
+                    path,
+                    "endpoint",
+                    route["method"] + " " + full,
+                    status=status,
+                    full=full,
+                    mounts=proof,
+                    **route,
+                )
+                g.edge(ids[path], key, "DEFINES", path, route["line"])
+                handler = lookup(path, "", route["handler"])
+                g.edge(
+                    key,
+                    handler or missing(path, route["handler"], route["line"]),
+                    "ROUTES_TO",
+                    path,
+                    route["line"],
+                    "confirmed" if handler else "unresolved",
+                )
+        for model in f["models"]:
+            a = unique(models[model["table"]])
+            if not a:
+                continue
+            for col in model["columns"]:
+                if col.get("foreign"):
+                    target = unique(models[col["foreign"].split(".")[0]])
+                    g.edge(
+                        a,
+                        target or missing(path, col["foreign"], col["line"]),
+                        "HAS_FOREIGN_KEY",
+                        path,
+                        col["line"],
+                        "confirmed" if target else "unresolved",
+                        column=col["name"],
+                    )
+    return g
+
+
+def dependencies(nodes, edges):
+    graph: nx.DiGraph = nx.DiGraph()
+    graph.add_nodes_from(n["id"] for n in nodes if n["kind"] == "file")
+    graph.add_edges_from(
+        (e["source"], e["target"])
+        for e in edges
+        if e["kind"] == "IMPORTS" and e["status"] != "unresolved"
+    )
+    cycles = [
+        sorted(c)
+        for c in nx.strongly_connected_components(graph)
+        if len(c) > 1 or any(graph.has_edge(k, k) for k in c)
+    ]
+    counts = [{"id": k, "incoming": graph.in_degree(k), "outgoing": graph.out_degree(k)} for k in graph]
+    return {"cycles": cycles, "counts": sorted(counts, key=lambda x: -x["incoming"])}

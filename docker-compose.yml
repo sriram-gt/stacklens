@@ -1,0 +1,16 @@
+services:
+  stacklens:
+    build: .
+    ports:
+      - "127.0.0.1:7331:7331"
+    environment:
+      STACKLENS_TOKEN: ${STACKLENS_TOKEN:?Set a private token of 32 or more random characters}
+    volumes:
+      - ./examples:/workspace:ro
+      - index:/home/lens/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  index: {}

@@ -1,0 +1,11 @@
+**
+!pyproject.toml
+!uv.lock
+!src/**
+!apps/web/**
+!examples/**
+**/__pycache__
+**/node_modules
+**/dist
+**/.env
+**/test-results

@@ -1,0 +1,15 @@
+.tools/
+.venv/
+.env
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.egg-info/
+.*cache/
+.local/
+test-results/
+playwright-report/
+*.tsbuildinfo
+coverage/
+build/

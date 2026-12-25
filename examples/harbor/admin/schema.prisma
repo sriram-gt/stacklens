@@ -1,0 +1,11 @@
+model Warehouse {
+  id Int @id
+  bins Bin[]
+}
+
+model Bin {
+  id Int @id
+  warehouseId Int
+  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
+  @@index([warehouseId])
+}
