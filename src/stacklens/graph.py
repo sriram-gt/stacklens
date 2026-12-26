@@ -161,18 +161,44 @@ def build(rid, files, tick):
     def unique(keys):
         return keys[0] if len(keys) == 1 else None
 
-    def lookup(path, scope, name):
+    exports: dict[tuple, list] = defaultdict(list)
+
+    def exported(path, name, visited):
+        key = (path, name)
+        if key in visited or len(visited) >= 32:
+            return None
+        targets = symbols.get((path, name), [])
+        aliases = exports.get(key, [])
+        if (targets and aliases) or len(aliases) > 1:
+            return None
+        if targets:
+            return unique(targets)
+        if not aliases:
+            return None
+        other, original, _ = aliases[0]
+        visited = visited | {key}
+        if other is None:
+            return lookup(path, "", original, visited)
+        if not other:
+            return None
+        return exported(other, original, visited)
+
+    def lookup(path, scope, name, visited=frozenset()):
         while True:
             local = (scope + "." if scope else "") + name
             if symbols[path, local]:
                 return unique(symbols[path, local])
-            head, _, tail = name.partition(".")
-            imports = bindings[path, scope, head]
-            if imports:
-                if len(imports) != 1:
-                    return None
-                other, original = imports[0]
-                return unique(symbols[other, ".".join(filter(None, [original, tail]))])
+            # An unaliased Python `import pkg.submodule` binds a dotted prefix.
+            # Try the longest explicit binding first, never guessing past ambiguity.
+            parts = name.split(".")
+            for i in range(len(parts), 0, -1):
+                head, tail = ".".join(parts[:i]), ".".join(parts[i:])
+                imports = bindings.get((path, scope, head), [])
+                if imports:
+                    if len(imports) != 1:
+                        return None
+                    other, original = imports[0]
+                    return exported(other, ".".join(filter(None, [original, tail])), visited)
             if not scope:
                 return None
             scope = scope.rpartition(".")[0]
@@ -206,6 +232,26 @@ def build(rid, files, tick):
                 binding=alias,
                 module=module,
             )
+    # Build the export index before resolving references so multi-hop barrels work
+    # independently of traversal order. An unresolved module stays unresolved.
+    for path, file in files.items():
+        for module, original, alias, line in file["facts"].get("reexports", []):
+            other = resolve_path(files, path, module, False, aliases) if module else None
+            if module and other is None:
+                # Preserve the alias as unresolved; never fall back to an unrelated declaration.
+                exports[path, alias].append(("", original, line))
+                continue
+            # "export { foo }" where foo is already declared needs no alias.
+            if module is None and original == alias and symbols[path, original]:
+                for target in symbols[path, original]:
+                    g.edge(ids[path], target, "EXPORTS", path, line)
+                continue
+            exports[path, alias].append((other, original, line))
+    for (path, alias), entries in list(exports.items()):
+        target = exported(path, alias, frozenset())
+        if target:
+            g.edge(ids[path], target, "EXPORTS", path, entries[0][2], "inferred", binding=alias)
+
     mounts = defaultdict(list)
     for path, file in files.items():
         for parent, child, prefix, line in file["facts"]["mounts"]:

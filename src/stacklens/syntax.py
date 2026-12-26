@@ -28,6 +28,7 @@ def empty():
     return {
         "symbols": [],
         "imports": [],
+        "reexports": [],
         "refs": [],
         "warnings": [],
         "routes": [],
@@ -170,6 +171,18 @@ def javascript(root, f):
                                     line,
                                 ]
                             )
+        if t == "export_statement":
+            source = field(n, "source")
+            module = literal(source)
+            for clause in n.named_children:
+                if clause.type != "export_clause":
+                    continue
+                for item in clause.named_children:
+                    original = txt(field(item, "name"))
+                    alias = txt(field(item, "alias")) or original
+                    # Explicit named re-exports only; leave star/dynamic exports uncertain.
+                    if original and alias and (module or source is None):
+                        f["reexports"].append([module, original, alias, line])
         if t in ("import_statement", "export_statement") and field(n, "source"):
             module = literal(field(n, "source"))
             if module:
