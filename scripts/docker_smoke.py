@@ -36,12 +36,19 @@ def get_json(path, token, body=None):
 
 def wait_ready(token):
     deadline = time.monotonic() + 120
+    last_error = None
     while time.monotonic() < deadline:
         try:
             return get_json("/api/v1/health", token)
-        except (URLError, TimeoutError):
+        except HTTPError:
+            # An actual HTTP response (including a bad token) is not a startup socket failure.
+            raise
+        except (URLError, ConnectionError, TimeoutError) as exc:
+            # Docker can accept connections just before Uvicorn starts serving.
+            last_error = exc
             time.sleep(1)
-    raise RuntimeError("StackLens did not become ready")
+    detail = type(last_error).__name__ if last_error else "no response"
+    raise RuntimeError(f"StackLens did not become ready (last error: {detail})") from last_error
 
 
 def wait_job(job, token):
@@ -82,9 +89,11 @@ def main():
             check=True,
             text=True,
             stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.STDOUT if capture else None,
             timeout=600,
         ).stdout
 
+    failed = True
     try:
         compose("up", "--build", "-d")
         verify_access(token)
@@ -115,9 +124,25 @@ def main():
         assert before == after, "Repository index did not survive container recreation"
         assert get_json("/api/v1/repos/" + rid + "/search?kind=endpoint", token) == endpoints
         print("Docker smoke passed: frontend, bearer gate, mounts, Harbor index and persistence.")
+        failed = False
+    except Exception:
+        # Inspect only project status and recent service logs, never the full
+        # environment/config. Redact the throwaway bearer token before printing.
+        for args in (("ps", "-a"), ("logs", "--no-color", "--tail", "80", "stacklens")):
+            try:
+                diagnostics = compose(*args, capture=True)
+                print(diagnostics.replace(token, "[redacted]"), flush=True)
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Could not collect Docker diagnostics ({type(exc).__name__})", flush=True)
+        raise
     finally:
         # Only the randomly generated smoke project's named volume is removed.
-        compose("down", "--volumes", "--remove-orphans")
+        try:
+            compose("down", "--volumes", "--remove-orphans")
+        except (OSError, subprocess.SubprocessError):
+            if not failed:
+                raise
+            print("Docker cleanup also failed; see prior error.", flush=True)
 
 
 if __name__ == "__main__":
