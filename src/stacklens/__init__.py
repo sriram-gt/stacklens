@@ -1,3 +1,3 @@
 """StackLens local repository analysis."""
 
-VERSION = "3"
+VERSION = "4"

@@ -35,6 +35,15 @@ def enable_local(monkeypatch):
     monkeypatch.setenv("STACKLENS_PROVIDER", "ollama")
     monkeypatch.setenv("STACKLENS_MODEL", "test-model")
 
+    async def tags(self, url):
+        return assistant.httpx.Response(
+            200,
+            request=assistant.httpx.Request("GET", url),
+            json={"models": [{"name": "test-model:latest", "size": 1234}]},
+        )
+
+    monkeypatch.setattr(assistant.httpx.AsyncClient, "get", tags)
+
 
 def test_invalid_configuration_is_bounded(monkeypatch):
     monkeypatch.setenv("STACKLENS_CONTEXT", "invalid")

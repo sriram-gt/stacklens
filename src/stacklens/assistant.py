@@ -134,6 +134,34 @@ def validate(data, evidence):
     return claims
 
 
+class LocalModelUnavailable(ValueError):
+    """A model preflight failed before any question or evidence was sent."""
+
+
+def installed_local_model(data, name):
+    # Ollama normalizes an omitted tag to :latest. Don't confuse a registry
+    # port with a tag, or a remote alias with locally stored weights.
+    def tagged(value):
+        return value if ":" in value.rsplit("/", 1)[-1] else value + ":latest"
+
+    if not isinstance(data, dict) or not isinstance(data.get("models"), list):
+        return False
+    if name.lower().endswith((":cloud", "-cloud")):
+        return False
+    matches = [
+        m
+        for m in data["models"]
+        if isinstance(m, dict) and isinstance(m.get("name"), str) and tagged(m["name"]) == tagged(name)
+    ]
+    return (
+        len(matches) == 1
+        and not matches[0].get("remote_model")
+        and not matches[0].get("remote_host")
+        and type(matches[0].get("size")) is int
+        and matches[0]["size"] > 0
+    )
+
+
 async def generate(question, bundle, consent, disconnected):
     cfg = config()
     provider = cfg["provider"]
@@ -163,7 +191,28 @@ async def generate(question, bundle, consent, disconnected):
             asyncio.timeout(timeout),
             httpx.AsyncClient(trust_env=False, timeout=timeout) as client,
         ):
-            task = asyncio.create_task(client.post(TARGETS[provider], headers=headers, json=payload))
+
+            async def send():
+                if local:
+                    # This metadata-only GET is deliberately inside the
+                    # consent/cancellation boundary and uses the same client.
+                    tag_url = TARGETS["ollama"].rsplit("/", 1)[0] + "/tags"
+                    try:
+                        listing = await client.get(tag_url)
+                        listing.raise_for_status()
+                        available = installed_local_model(listing.json(), cfg["model"])
+                    except (httpx.HTTPError, ValueError):
+                        available = False
+                    if not available:
+                        raise LocalModelUnavailable(
+                            "Cannot confirm an installed local Ollama model. "
+                            "Check the daemon and model name; no evidence was sent."
+                        )
+                    if disconnected is not None and await disconnected():
+                        return None
+                return await client.post(TARGETS[provider], headers=headers, json=payload)
+
+            task = asyncio.create_task(send())
             try:
                 while not task.done():
                     if disconnected is not None and await disconnected():
@@ -172,6 +221,8 @@ async def generate(question, bundle, consent, disconnected):
                 if disconnected is not None and await disconnected():
                     return []
                 response = task.result()
+                if response is None:
+                    return []
                 response.raise_for_status()
                 body = response.json()
                 content = (
@@ -184,5 +235,7 @@ async def generate(question, bundle, consent, disconnected):
                     task.cancel()
                 with suppress(asyncio.CancelledError, Exception):
                     await task
+    except LocalModelUnavailable:
+        raise
     except Exception as e:
         raise ValueError("Provider failed or returned invalid evidence format") from e

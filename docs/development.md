@@ -55,7 +55,7 @@ Playwright uses a separate temporary index and test port 7433. It writes reserve
 
 ## Configuration
 
-See .env.example for defaults. Environment values must be set in the launching process. The application does not load the example file. STACKLENS_FILES counts visited directory entries. STACKLENS_BYTES bounds discovery reads and archive bytes. STACKLENS_FILE_BYTES bounds a single source file. STACKLENS_SECONDS is the cooperative job timeout. STACKLENS_PARSE_SECONDS limits one worker exchange. The graph caps are 60,000 nodes and 120,000 edges per snapshot. Optional provider configuration is in [privacy](privacy.md).
+See .env.example for defaults. Environment values must be set in the launching process. The application does not load the example file. STACKLENS_FILES counts visited directory entries. STACKLENS_BYTES bounds discovery reads and archive bytes. STACKLENS_FILE_BYTES bounds a single source file. STACKLENS_SECONDS is the cooperative job timeout. STACKLENS_PARSE_SECONDS limits one worker exchange. Parser JSON frames are capped at 4 MiB per direction regardless of larger file limits. Linux workers also enforce the process-level ceilings described in [security](security.md). The graph caps are 60,000 nodes and 120,000 edges per snapshot. Optional provider configuration is in [privacy](privacy.md).
 
 ## Delivery checks
 

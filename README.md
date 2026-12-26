@@ -52,6 +52,7 @@ $sl = ".\.venv\Scripts\stacklens.exe"
 & $sl analyze examples/harbor --incremental --json
 & $sl repos list --json
 & $sl summary examples/harbor --json
+& $sl history examples/harbor
 & $sl graph examples/harbor --format mermaid
 & $sl apis examples/harbor
 & $sl database examples/harbor
@@ -77,7 +78,7 @@ flowchart LR
   Consent -->|opt in| AI[Model provider]
 ```
 
-Imports and symbols are resolved against the current snapshot. Calls, inferred exports and unresolved references remain distinguishable. Each reanalysis hashes the tree, reuses compatible file facts and rebuilds relationships. A failed job retains the last published snapshot.
+Imports and symbols are resolved against the current snapshot. Calls, inferred exports and unresolved references remain distinguishable. Each reanalysis hashes the tree, reuses compatible file facts and rebuilds relationships. A failed job retains the last published snapshot. The last 20 successful/warning-bearing analysis summaries per repository can be browsed in Diagnostics or through the CLI/API [history](docs/snapshot-history.md); this is metadata, not historical source or graph replay. [Content search](docs/content-search.md) can accelerate literal searching with SQLite FTS5 trigram indexing when supported.
 
 ![File import graph filtered to the Harbor server](docs/architecture.png)
 
@@ -96,7 +97,7 @@ Imports and symbols are resolved against the current snapshot. Calls, inferred e
 | Framework | Supported patterns |
 | --- | --- |
 | FastAPI | Literal decorators, nested include_router prefixes, direct handlers, parameter and schema candidates |
-| Flask | Direct app decorators, Blueprint registrations and literal method lists |
+| Flask | Direct app decorators, literal method lists, repeated/nested Blueprint registration and literal prefix overrides; unknown mounts remain unresolved |
 | Express | App and Router variables, literal route calls, selected middleware and mounts |
 | React | React imports, JSX component references and react-dom/client entry signals |
 | SQLAlchemy | Explicit declarative tables, Column and mapped_column fields, ForeignKey, selected constraints and relationships |
@@ -160,6 +161,6 @@ Local source snapshots are stored unencrypted in ~/.stacklens unless STACKLENS_H
 
 ## Roadmap
 
-Priorities are container and live-model validation, stronger resource isolation, larger real-world corpus measurements, deeper cross-package/framework resolution, full-text search and retained snapshot history, and continued accessibility review. New adapters require fixtures and explicit evidence rules. See [contributing](CONTRIBUTING.md) and [analyzer development](docs/analyzer-development.md).
+Priorities are live-model validation, portable process isolation, larger real-world corpus measurements, deeper cross-package/framework resolution, richer search and historical source/graph retention, remote refresh, and continued accessibility review. New adapters require fixtures and explicit evidence rules. See [contributing](CONTRIBUTING.md) and [analyzer development](docs/analyzer-development.md).
 
 Released under the [MIT license](LICENSE).

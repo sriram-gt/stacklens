@@ -25,6 +25,7 @@ import {
   Download,
 } from "lucide-react";
 import { useUI, useData, enc, download, type Item, type Graph } from "./client";
+import { pageOffset } from "./graphPage";
 import "@xyflow/react/dist/style.css";
 
 const colors: Record<string, string> = {
@@ -177,6 +178,38 @@ export function Inspector({ item, base }: { item: Item; base: string }) {
     </aside>
   );
 }
+function layoutGraph(data: Graph, vertical: boolean, expanded: boolean) {
+  const g = new dagre.graphlib.Graph()
+    .setGraph({
+      rankdir: vertical ? "TB" : "LR",
+      nodesep: 26,
+      ranksep: 105,
+      marginx: 25,
+      marginy: 25,
+    })
+    .setDefaultEdgeLabel(() => ({}));
+  data.nodes.forEach((n) =>
+    g.setNode(n.id, {
+      width: 210,
+      height: 68 + (expanded ? (n.meta.columns?.length || 0) * 24 : 0),
+    }),
+  );
+  data.edges.forEach((e) => {
+    if (e.source && e.target && g.hasNode(e.source) && g.hasNode(e.target))
+      g.setEdge(e.source, e.target);
+  });
+  dagre.layout(g);
+  return data.nodes.map((n) => {
+    const b = g.node(n.id);
+    return {
+      id: n.id,
+      type: "card",
+      position: { x: b.x - 105, y: b.y - b.height / 2 },
+      data: { n, vertical, expanded },
+    };
+  });
+}
+
 export function Explorer({ base }: { base: string }) {
   const { page, selected, select, focus, go } = useUI();
   const [mode, setMode] = useState(
@@ -190,7 +223,15 @@ export function Explorer({ base }: { base: string }) {
   const [q, filter] = useState(""),
     [kind, setKind] = useState(""),
     [relation, setRel] = useState(""),
-    [offset, skip] = useState(0);
+    [offset, skip] = useState(0),
+    [pageSize, resize] = useState(60);
+  const [pageDraft, setPageDraft] = useState<{ page: number; value: string }>();
+  const currentPage = Math.floor(offset / pageSize) + 1;
+  function changePage(nextOffset: number) {
+    skip(nextOffset);
+    select();
+    setPageDraft(undefined);
+  }
   const path =
     base +
     "/graph?mode=" +
@@ -205,79 +246,63 @@ export function Explorer({ base }: { base: string }) {
     relation +
     "&q=" +
     enc(q) +
+    "&limit=" +
+    pageSize +
     "&offset=" +
     offset;
   const { data, error } = useData<Graph>(path);
-  const layout = useMemo(() => {
+  // The list never needs coordinates. In list view layout is only performed
+  // when explicitly exporting SVG, not on every filter or page change.
+  const layout = useMemo(
+    () => (data && !list ? layoutGraph(data, vertical, expanded) : []),
+    [data, list, vertical, expanded],
+  );
+  const visibleEdges = useMemo(() => {
     if (!data) return [];
-    const g = new dagre.graphlib.Graph()
-      .setGraph({
-        rankdir: vertical ? "TB" : "LR",
-        nodesep: 26,
-        ranksep: 105,
-        marginx: 25,
-        marginy: 25,
-      })
-      .setDefaultEdgeLabel(() => ({}));
-    data.nodes.forEach((n) =>
-      g.setNode(n.id, {
-        width: 210,
-        height: 68 + (expanded ? (n.meta.columns?.length || 0) * 24 : 0),
-      }),
+    const ids = new Set(data.nodes.map((n) => n.id));
+    return data.edges.filter(
+      (e) => e.source && e.target && ids.has(e.source) && ids.has(e.target),
     );
-    data.edges.forEach((e) => {
-      if (e.source && e.target && g.hasNode(e.source) && g.hasNode(e.target))
-        g.setEdge(e.source, e.target);
-    });
-    dagre.layout(g);
-    return data.nodes.map((n) => {
-      const b = g.node(n.id);
-      return {
-        id: n.id,
-        type: "card",
-        position: { x: b.x - 105, y: b.y - b.height / 2 },
-        data: { n, vertical, expanded },
-      };
-    });
-  }, [data, vertical, expanded]);
-  const visibleIds = useMemo(() => new Set(layout.map((n) => n.id)), [layout]);
-  const edges =
-    data?.edges
-      .filter(
-        (e) =>
-          e.source &&
-          e.target &&
-          visibleIds.has(e.source) &&
-          visibleIds.has(e.target),
-      )
-      .map((e) => ({
-        id: e.id,
-        source: e.source!,
-        target: e.target!,
-        label: showLabels
-          ? e.kind.toLowerCase().replaceAll("_", " ")
-          : undefined,
-        style: {
-          stroke: e.status === "confirmed" ? "#577598" : "#cd9859",
-          strokeDasharray: e.status === "confirmed" ? "" : "5 4",
-        },
-        labelBgStyle: { fill: "#111821" },
-        labelStyle: { fill: "#b8c5d7", fontSize: 10 },
-        markerEnd: { type: MarkerType.ArrowClosed, color: "#7f9bbe" },
-      })) || [];
+  }, [data]);
+  const edges = useMemo(
+    () =>
+      list
+        ? []
+        : visibleEdges.map((e) => ({
+            id: e.id,
+            source: e.source!,
+            target: e.target!,
+            label: showLabels
+              ? e.kind.toLowerCase().replaceAll("_", " ")
+              : undefined,
+            style: {
+              stroke: e.status === "confirmed" ? "#577598" : "#cd9859",
+              strokeDasharray: e.status === "confirmed" ? "" : "5 4",
+            },
+            labelBgStyle: { fill: "#111821" },
+            labelStyle: { fill: "#b8c5d7", fontSize: 10 },
+            markerEnd: { type: MarkerType.ArrowClosed, color: "#7f9bbe" },
+          })),
+    [visibleEdges, list, showLabels],
+  );
   function svg() {
+    if (!data?.nodes.length) return;
+    const positions = list ? layoutGraph(data, vertical, expanded) : layout;
+    const byId = new Map(positions.map((n) => [n.id, n.position]));
     const safe = (v: string) =>
       v.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
     const columns = (n: Item) => (expanded ? n.meta.columns || [] : []);
-    const width = Math.max(1, ...layout.map((n) => n.position.x + 240)),
+    const width = Math.max(1, ...positions.map((n) => n.position.x + 240)),
       height = Math.max(
         1,
-        ...layout.map((n) => n.position.y + 90 + columns(n.data.n).length * 24),
+        ...positions.map(
+          (n) => n.position.y + 90 + columns(n.data.n).length * 24,
+        ),
       );
-    const links = edges
+    const links = visibleEdges
       .map((e) => {
-        const a = layout.find((n) => n.id === e.source)!.position,
-          b = layout.find((n) => n.id === e.target)!.position;
+        const a = byId.get(e.source!)!,
+          b = byId.get(e.target!)!;
         return (
           '<line stroke="#7296cd" x1="' +
           (a.x + 105) +
@@ -299,7 +324,7 @@ export function Explorer({ base }: { base: string }) {
         height +
         '">' +
         links +
-        layout
+        positions
           .map(
             ({ position: p, data: { n } }) =>
               '<g transform="translate(' +
@@ -356,7 +381,7 @@ export function Explorer({ base }: { base: string }) {
                 value={mode}
                 onChange={(e) => {
                   setMode(e.target.value);
-                  skip(0);
+                  changePage(0);
                   setKind("");
                 }}
               >
@@ -372,7 +397,7 @@ export function Explorer({ base }: { base: string }) {
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value);
-                skip(0);
+                changePage(0);
               }}
             >
               {[
@@ -400,7 +425,7 @@ export function Explorer({ base }: { base: string }) {
               value={q}
               onChange={(e) => {
                 filter(e.target.value);
-                skip(0);
+                changePage(0);
               }}
             />
           )}
@@ -409,7 +434,7 @@ export function Explorer({ base }: { base: string }) {
             value={relation}
             onChange={(e) => {
               setRel(e.target.value);
-              skip(0);
+              changePage(0);
             }}
           >
             {[
@@ -455,17 +480,101 @@ export function Explorer({ base }: { base: string }) {
           >
             Edge labels
           </button>
-          <button onClick={svg} disabled={!layout.length}>
+          <button
+            onClick={svg}
+            disabled={!data?.nodes.length}
+            title="Export this page as SVG"
+          >
             <Download />
             SVG
           </button>
         </div>
+        {!focus && (
+          <div
+            className="graph-pages"
+            role="group"
+            aria-label="Graph pagination"
+          >
+            <label>
+              Nodes per page{" "}
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  resize(Number(e.target.value));
+                  changePage(0);
+                }}
+              >
+                {[25, 60, 100].map((size) => (
+                  <option key={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+            <form
+              hidden={!!data && data.total <= pageSize && offset === 0}
+              aria-label="Go to graph page"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!data) return;
+                const next = pageOffset(
+                  pageDraft?.page === currentPage
+                    ? pageDraft.value
+                    : String(currentPage),
+                  pageSize,
+                  data.total,
+                );
+                if (next !== null) changePage(next);
+              }}
+            >
+              <button
+                type="button"
+                aria-label="Previous graph page"
+                disabled={!offset}
+                onClick={() => changePage(Math.max(0, offset - pageSize))}
+              >
+                Previous
+              </button>
+              <label>
+                Page{" "}
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={data && Math.ceil(data.total / pageSize)}
+                  value={
+                    pageDraft?.page === currentPage
+                      ? pageDraft.value
+                      : currentPage
+                  }
+                  onChange={(e) =>
+                    setPageDraft({ page: currentPage, value: e.target.value })
+                  }
+                />
+              </label>
+              <span>of {data ? Math.ceil(data.total / pageSize) : "…"}</span>
+              <button type="submit" disabled={!data}>
+                Go
+              </button>
+              <button
+                type="button"
+                aria-label="Next graph page"
+                disabled={!data || offset + pageSize >= data.total}
+                onClick={() => changePage(offset + pageSize)}
+              >
+                Next
+              </button>
+            </form>
+          </div>
+        )}
         {!data ? (
           <p>{error?.message || "Loading graph…"}</p>
-        ) : !layout.length ? (
+        ) : !data.nodes.length ? (
           <p className="pad">No matching graph entities.</p>
         ) : list ? (
-          <div className="graph-list" aria-label="Visible graph nodes">
+          <div
+            key={path}
+            className="graph-list"
+            aria-label="Visible graph nodes"
+          >
             {data.nodes.map((n) => (
               <button
                 key={n.id}
@@ -529,16 +638,23 @@ export function Explorer({ base }: { base: string }) {
                 : "Potential indirect impact"}
           </div>
         )}
-        <footer aria-live="polite">
-          {layout.length} of {data?.total} nodes · {edges.length} links{" "}
+        <footer>
+          <span role="status">
+            {data && (
+              <>
+                {focus
+                  ? `${data.nodes.length} neighborhood nodes`
+                  : data.nodes.length
+                    ? `Nodes ${offset + 1}–${offset + data.nodes.length} of ${data.total}`
+                    : "0 matching nodes"}
+                {" · "}
+                {visibleEdges.length}{" "}
+                {visibleEdges.length === 1 ? "link" : "links"} on this page
+                {data.partial && " · Partial view"}
+              </>
+            )}
+          </span>
           <span>━ Confirmed　┄ Inferred / unresolved</span>
-          {data?.partial && "Partial view"}
-          {offset > 0 && (
-            <button onClick={() => skip(offset - 60)}>Previous</button>
-          )}
-          {!focus && data && data.total > offset + 60 && (
-            <button onClick={() => skip(offset + 60)}>Next</button>
-          )}
         </footer>
       </section>
       {selected && <Inspector item={selected} base={base} />}

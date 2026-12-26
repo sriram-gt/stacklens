@@ -6,7 +6,7 @@ Use a single installable src package with Typer and loopback FastAPI entry point
 
 ## Snapshot consistency
 
-Publish one repository's results in a single transaction. Reuse successful path, hash and version matches. Rebuild the cross-file graph on every run so deleted or renamed bindings disappear. Retain snapshot text to serve the exact analyzed lines. Source retrieval never joins request paths to disk. A future history feature will need explicit retention limits.
+Publish one repository's results in a single transaction. Reuse successful path, hash and version matches. Rebuild the cross-file graph on every run so deleted or renamed bindings disappear. Retain snapshot text to serve the exact analyzed lines. Source retrieval never joins request paths to disk. Keep at most 20 metadata summaries per registration in the same publication transaction; do not retain old source/graph data.
 
 ## Untrusted syntax
 
@@ -18,4 +18,4 @@ Require a bearer token and explicit root approval. Use a fragment for the launch
 
 ## Tradeoffs
 
-SQLite substring search supports partial names and punctuation with portable behavior. It can be slower than FTS on large snapshots. NetworkX and bounded views keep the architecture simple but require loading an entire graph server-side. Git change inspection reads loose references and selected index formats directly, avoiding Git commands that might consult untrusted local configuration. Prefer narrow tested semantics over speculative framework detection.
+SQLite substring search supports partial names and punctuation with portable behavior. Optional contentless FTS5 trigram indexing narrows eligible content candidates; the literal filter remains authoritative and unsupported builds or disabled indexes fall back to scans. NetworkX and bounded views keep the architecture simple but require loading an entire graph server-side. Git change inspection reads loose references and selected index formats directly, avoiding Git commands that might consult untrusted local configuration. Prefer narrow tested semantics over speculative framework detection.

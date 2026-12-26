@@ -87,6 +87,25 @@ def py_orm(n):
         }
 
 
+def blueprint_prefix(call, *, constructor=False):
+    """Return (literal value or None, known). None means inherit, not an empty override."""
+    opts = kwargs(call)
+    value = opts.get("url_prefix")
+    if value is None:
+        if (
+            constructor
+            and len(call.args) >= 6
+            and not any(isinstance(x, ast.Starred) for x in call.args[:6])
+        ):
+            value = call.args[5]  # Blueprint's sixth positional parameter is url_prefix.
+        elif None in opts or (constructor and any(isinstance(x, ast.Starred) for x in call.args)):
+            return None, False
+    if value is None or (isinstance(value, ast.Constant) and value.value is None):
+        return None, True
+    literal_value = string(value)
+    return literal_value, literal_value is not None
+
+
 def python_web(file, f, tree, root):
     if tree is None:
         return
@@ -100,13 +119,12 @@ def python_web(file, f, tree, root):
         if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call):
             call = n.value
             name = expr(call.func)
-            module, constructor = imports.get(name.split(".")[0], ("", ""))
-            constructor = constructor or name.split(".")[-1]
-            if module in ("fastapi", "flask") and constructor in (
-                "FastAPI",
-                "APIRouter",
-                "Flask",
-                "Blueprint",
+            alias, _, member = name.partition(".")
+            module, original = imports.get(alias, ("", ""))
+            # Match a direct imported constructor or a module's immediate constructor only.
+            constructor = original if not member else member if not original else ""
+            if (module == "fastapi" and constructor in {"FastAPI", "APIRouter"}) or (
+                module == "flask" and constructor in {"Flask", "Blueprint"}
             ):
                 opts = kwargs(call)
                 key = "prefix" if module == "fastapi" else "url_prefix"
@@ -116,17 +134,23 @@ def python_web(file, f, tree, root):
                     "app": app,
                     "framework": "FastAPI" if module == "fastapi" else "Flask",
                 }
+                if constructor == "Blueprint":
+                    r = f["routers"][expr(n.targets[0])]
+                    r["prefix"], r["prefix_known"] = blueprint_prefix(call, constructor=True)
                 if app:
                     f["roles"].append("Backend entry")
         if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call):
             call = n.value
             parent, _, fn = expr(call.func).rpartition(".")
-            if fn in ("include_router", "register_blueprint") and call.args:
+            if fn == "register_blueprint":
+                child = call.args[0] if call.args else kwargs(call).get("blueprint")
+                if isinstance(child, (ast.Attribute, ast.Name)):
+                    prefix, known = blueprint_prefix(call)
+                    f["blueprint_mounts"].append([parent, expr(child), prefix, known, n.lineno])
+            elif fn == "include_router" and call.args:
                 opts = kwargs(call)
-                key = "prefix" if fn == "include_router" else "url_prefix"
-                f["mounts"].append(
-                    [parent, expr(call.args[0]), string(opts[key]) if key in opts else "", n.lineno]
-                )
+                prefix = string(opts["prefix"]) if "prefix" in opts else ""
+                f["mounts"].append([parent, expr(call.args[0]), prefix, n.lineno])
     for n in tree.body:
         if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue

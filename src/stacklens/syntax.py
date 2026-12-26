@@ -34,6 +34,7 @@ def empty():
         "routes": [],
         "models": [],
         "mounts": [],
+        "blueprint_mounts": [],
         "routers": {},
         "frameworks": [],
         "packages": [],

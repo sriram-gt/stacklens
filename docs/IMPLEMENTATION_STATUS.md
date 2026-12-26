@@ -6,14 +6,14 @@ StackLens is a public, local-first developer preview in [sriram-gt/stacklens](ht
 
 | Area | Delivered and checked | Remaining scope |
 | --- | --- | --- |
-| Foundation | Windows setup, isolated environment, two lockfiles, SQLite WAL, Alembic baseline, CLI, authenticated native service and Vite proxy | Container smoke test passed on Ubuntu CI; no local Docker daemon available |
-| Ingestion | Approved folder registration, ZIP upload and extraction, public GitHub clone, nested ignores, links, size limits, cancellation and atomic publication | Portable whole-tree ZIP preflight, chunk cancellation and bounded clone checks added; stronger OS isolation remains |
-| Syntax | Python, JS, JSX, TS, TSX and Java grammars loaded. Real code, aliases, calls, cycles, scope, malformed files, stable IDs and incremental add/edit/delete exercised | Explicit named barrel re-exports and dotted Python import resolution added (analyzer cache version 3); wildcard, package and dynamic semantics remain |
-| Frameworks | FastAPI, Flask, Express, React, SQLAlchemy, Prisma and narrow Spring Boot, Spring MVC and JPA patterns | Advanced framework patterns and additional adapters |
-| Explorers | Folder import, overview, graph filters, route navigation, read-only source, schema graph, impact, downloads, search, reanalysis and repository switching exercised in Chromium | Responsive sidebar, keyboard graph node list, edge labels and narrow-viewport regression added; wider browser and large-corpus review remains |
-| Search and changes | SQLite substring lookup, working-tree comparison with Git index v2/v3 and consecutive snapshot deltas | Deterministic relevance-ranked literal search and safer Git index checks added; FTS, retained history and remote refresh remain |
-| Knowledge | Markdown, Mermaid, GraphML, JSON, OpenAPI, browser SVG implementation, opt-in local and external provider adapters | Cancellation and malformed-response handling and stricter static OpenAPI exports added; no live provider requests |
-| Hardening | Parser timeout process, controlled imports, ZIP, access, origin, malicious text, provider consent, evidence-validation and source allowlist tests | Stronger OS isolation, independent review and long-duration tests |
+| Foundation | Windows setup, isolated environment, two lockfiles, SQLite WAL, Alembic baseline, CLI, authenticated native service and Vite proxy | Docker smoke passed on Ubuntu CI; packaged release and hosted service are not implemented |
+| Ingestion | Approved folder registration, ZIP upload and extraction, public GitHub clone, nested ignores, links, size limits, cancellation and atomic publication | ZIP preflight, chunk cancellation, bounded clone and parser exchange; broader process/filesystem isolation remains |
+| Syntax | Python, JS, JSX, TS, TSX and Java grammars loaded. Real code, aliases, calls, cycles, scope, malformed files, stable IDs and incremental add/edit/delete exercised | Explicit named barrels, dotted Python bindings, cache version 4; wildcard, package and dynamic semantics remain |
+| Frameworks | FastAPI, Flask, Express, React, SQLAlchemy, Prisma and narrow Spring Boot, Spring MVC and JPA patterns | Literal Flask Blueprint override and nested/repeated mount evidence added; runtime factories, host routing and other frameworks remain |
+| Explorers | Folder import, overview, graph filters, route navigation, read-only source, schema graph, impact, downloads, search, reanalysis and repository switching exercised in Chromium | Responsive sidebar, keyboard graph node list, adjustable graph page size, direct page selection; wider accessibility review remains |
+| Search and changes | SQLite substring lookup, working-tree comparison with Git index v2/v3 and consecutive snapshot deltas | Optional FTS5 trigram content index and last 20 analysis metadata summaries; token-ranked entity search, full history replay and remote refresh remain |
+| Knowledge | Markdown, Mermaid, GraphML, JSON, OpenAPI, browser SVG implementation, opt-in local and external provider adapters | Consent-gated installed local Ollama model preflight, loopback contract tests; no live-model inference validated |
+| Hardening | Parser timeout process, controlled imports, ZIP, access, origin, malicious text, provider consent, evidence-validation and source allowlist tests | Bounded parser frames and cancellation, Linux CPU/address-space ceilings; portable OS isolation, independent review and long-duration tests remain |
 
 ## Verification record
 
@@ -38,6 +38,24 @@ All command paths below are relative to the checkout root on Windows 11. See [de
 - [GitHub Actions run 51980976876](https://github.com/sriram-gt/stacklens/actions/runs/51980976876) passed the Docker smoke job at commit `7f86584`: build/startup, authenticated frontend and API, non-root execution, read-only source mount, Harbor indexing and index persistence after container recreation. Its cross-platform matrix did not complete because Ruff flagged nested context managers in the smoke regression tests; the lint correction requires fresh CI.
 - No live-provider requests have been validated.
 
+## Second follow-up development
+
+- [GitHub Actions run 51981565103](https://github.com/sriram-gt/stacklens/actions/runs/51981565103) at baseline `dbc09d8` passed Windows, Ubuntu and Docker, including the 65-test backend suite, frontend/browser checks, dependency audits and container persistence.
+- Added optional contentless SQLite FTS5 trigram candidate indexing with exact literal filtering, transactional maintenance, migration/backfill, capability fallback and opt-out. See [content search](content-search.md).
+- Retain up to 20 published analysis metadata summaries per registration with atomic publication, migration backfill and authenticated API/CLI browsing and an accessible Diagnostics panel; no historical source/graph copy. See [history](snapshot-history.md).
+- Deeper static Flask Blueprint registration evidence handles literal overrides, repeated/nested mounts and qualified imports; unresolved/dynamic routes are not exported as confirmed. Analyzer cache version is 4.
+- Parser exchanges use bounded request/response frames and can be interrupted by job cancellation. Linux child address-space and CPU ceilings are distinct from Windows wall/message limits; this is not a full sandbox.
+- Large graph pages support 25/60/100 nodes, direct page navigation and keyboard-focused list inspection. List views avoid diagram layout unless export requires it.
+- Ollama requests check the installed-model metadata only after consent and reject unavailable/cloud aliases without sending evidence. A model-free local HTTP fixture verifies the provider contract. No actual local-model inference or external provider request has been validated.
+
+### Integrated native verification
+
+- Python 3.12.16 on Linux with frozen locks: Ruff and mypy (21 source files) passed; 101 backend tests passed with one existing TestClient deprecation warning.
+- ESLint, four Vitest tests, strict TypeScript, and Vite production build passed. All five Playwright workflows passed against the integrated local service using Chromium 158.0.8127.0, including new history and large-graph regression workflows. Dependency audits found no known vulnerabilities.
+- Native CLI doctor, Harbor analysis and unchanged reanalysis passed at cache version 4: 17 files reused, 63 nodes, 82 edges, two endpoints and four models. A separate history command returned both retained summaries.
+- A 1,500-file generated Python corpus had 3,000 nodes, 4,500 edges and all 1,500 parse records reused. Observed 2.5756 s initial analysis, 1.5390 s incremental and 1.752 ms median warm content search. Parent peak RSS was 95.8 MiB; see [benchmark limitations](benchmarks.md).
+- The follow-up commit's Windows, Ubuntu and Docker CI must still be checked. This test record does not imply production-release, cloud-hosted or live AI provider verification.
+
 ## Exact next task
 
-Verify the latest cross-platform CI after the lint correction. The Docker smoke run already passed on Ubuntu CI; repeat on the latest commit. Run the Docker quickstart in README.md on a machine with a working Docker daemon if needed. Then validate Ollama with a user-selected installed local model; external providers require explicit evidence consent. FTS, historical snapshot retention, deeper framework semantics, stronger OS isolation and scale/accessibility review remain follow-up work. See [security](security.md) and [limitations](limitations.md).
+Verify the follow-up commit through Windows, Ubuntu and Docker CI. Then validate Ollama with a user-selected installed local model (external providers require explicit evidence consent); compare representative mixed-language corpora and improve resource bounds, full historical source/graph access, remote refresh, deeper framework semantics and accessibility review. See [security](security.md) and [limitations](limitations.md).

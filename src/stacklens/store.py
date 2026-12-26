@@ -1,7 +1,7 @@
 import os
 import time
 from collections import Counter
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,12 +10,13 @@ from alembic import command
 from alembic.config import Config
 from filelock import FileLock
 
-from . import VERSION
+from . import VERSION, history
 from .changes import unstaged
 from .graph import build, dependencies
 from .ingest import CODE, discover, link, revision
+from .search_fts import configure as configure_search
 from .syntax import empty
-from .worker import ParserWorker
+from .worker import ParserError, ParserWorker
 
 schema = sa.MetaData()
 
@@ -89,7 +90,11 @@ def connect(folder):
             "script_location", str(Path(__file__).with_name("migrations")).replace("%", "%%")
         )
         cfg.attributes["connection"] = c
-        command.upgrade(cfg, "head")
+        # SQLite legacy transaction control may autocommit DDL before the
+        # migration version is written. Keep the schema and backfill together.
+        with c.begin_nested():
+            command.upgrade(cfg, "head")
+            configure_search(c)
     return engine
 
 
@@ -218,21 +223,12 @@ def analyze(rid, jid, incremental=True, generated=False, prepare=None):
                     reused += 1
                 else:
                     try:
-                        row["facts"] = worker.extract(row)
+                        row["facts"] = worker.extract(row, partial(tick, "parsing", i, len(current)))
                         if row["language"] in CODE | {"Prisma"}:
                             row["status"] = "analyzed"
-                    except (
-                        ValueError,
-                        TypeError,
-                        LookupError,
-                        SyntaxError,
-                        RecursionError,
-                        AttributeError,
-                        OverflowError,
-                        RuntimeError,
-                    ) as e:
+                    except ParserError as e:
                         row["status"] = "failed"
-                        row["facts"]["warnings"].append(type(e).__name__ + " during extraction")
+                        row["facts"]["warnings"].append(str(e))
                 for msg in row["facts"]["warnings"]:
                     warnings.append({"path": path, "message": msg})
         if current and all(row["status"] == "failed" for row in current.values()):
@@ -307,6 +303,7 @@ def analyze(rid, jid, incremental=True, generated=False, prepare=None):
                 for k in range(0, len(records), 500):
                     c.execute(table.insert(), records[k : k + 500])
             summary["seconds"] = round(time.monotonic() - start, 3)
+            history.publish(c, rid, jid, summary)
             c.execute(repos.update().where(repos.c.id == rid).values(summary=summary))
             c.execute(
                 jobs.update()

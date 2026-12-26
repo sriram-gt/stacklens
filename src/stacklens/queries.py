@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 
 import sqlalchemy as sa
 
+from . import search_fts
 from .graph import uid
 from .store import db, entities, files, graph, rows
 
@@ -51,7 +52,13 @@ def search(rid, q="", kind="", language="", offset=0, limit=50, content=False, m
         # as a deterministic relevance signal without changing literal matching.
         rank = _literal_rank(files.c.path, q, 0)
         position = sa.func.instr(sa.func.lower(files.c.text), q.lower())
-        for row in rows(stmt.order_by(rank, position, files.c.path).offset(offset).limit(limit)):
+        paths = search_fts.candidates(q, rid)
+        with db().connect() as c:
+            if paths is not None and search_fts.enabled(c):
+                stmt = stmt.where(files.c.path.in_(paths))
+            page = c.execute(stmt.order_by(rank, position, files.c.path).offset(offset).limit(limit))
+            matches = page.mappings().all()
+        for row in matches:
             text = row["text"]
             start = max(0, text.lower().find(q.lower()))
             results.append(

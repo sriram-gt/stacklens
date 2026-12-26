@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from filelock import Timeout
 from pydantic import BaseModel, Field
 
+from . import history as snapshots
 from . import ingest, queries
 from . import store as s
 from .graph import dependencies
@@ -264,6 +265,22 @@ def create_app(token: str, roots=(), port=7331, dev=False):
         return s.rows(
             sa.select(s.jobs).where(s.jobs.c.repo == rid).order_by(s.jobs.c.started.desc()).limit(50)
         )
+
+    @api.get("/repos/{rid}/snapshots")
+    def retained(
+        rid: str,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(snapshots.RETENTION, ge=1, le=snapshots.RETENTION),
+    ) -> list[dict]:
+        with s.db().connect() as c:
+            if c.scalar(sa.select(s.repos.c.id).where(s.repos.c.id == rid)) is None:
+                raise LookupError("Repository unavailable")
+            return snapshots.list_snapshots(c, rid, offset, limit)
+
+    @api.get("/repos/{rid}/snapshots/{sid}")
+    def retained_snapshot(rid: str, sid: str) -> dict:
+        with s.db().connect() as c:
+            return snapshots.snapshot(c, rid, sid)
 
     @api.get("/jobs/{jid}")
     def status(jid: str) -> Job:

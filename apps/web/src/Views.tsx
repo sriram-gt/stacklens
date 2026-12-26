@@ -23,6 +23,7 @@ import {
   type Graph,
 } from "./client";
 import { Explorer, Inspector } from "./Graph";
+import { History } from "./History";
 const Code = lazy(() => import("./Code"));
 type Props = { base: string; repo: Repo; jobs: Job[] };
 function treeItem(path: string, line = 1): Item {
@@ -682,7 +683,8 @@ export function Views(props: Props) {
             {w.path} · {w.message}
           </button>
         ))}
-        <h2>Analysis history</h2>
+        <History key={base} base={base} />
+        <h2>Analysis attempts</h2>
         {jobs.map((j) => (
           <div key={j.id} className="pair">
             {new Date(j.started * 1000).toLocaleString()}
@@ -697,7 +699,7 @@ export function Views(props: Props) {
                   " s")}
           </div>
         ))}
-        <h2>Changes since previous snapshot</h2>
+        <h2>Current changes since previous snapshot</h2>
         {Array.from(
           new Set([
             ...s.changes.added,

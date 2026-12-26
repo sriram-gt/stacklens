@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 import networkx as nx
 
 from . import VERSION
+from .flask_routes import BlueprintMounts, rule_path
 
 
 def uid(*parts):
@@ -252,6 +253,7 @@ def build(rid, files, tick):
         if target:
             g.edge(ids[path], target, "EXPORTS", path, entries[0][2], "inferred", binding=alias)
 
+    blueprint_mounts = BlueprintMounts(files, bindings)
     mounts = defaultdict(list)
     for path, file in files.items():
         for parent, child, prefix, line in file["facts"]["mounts"]:
@@ -297,8 +299,18 @@ def build(rid, files, tick):
                 "inferred" if target else "unresolved",
             )
         for route in f["routes"]:
-            for prefix, ok, proof in prefixes(path, route["router"], set()):
-                full = prefix + (route["url"] or "?")
+            flask = route["framework"] == "Flask"
+            locations = (
+                blueprint_mounts.prefixes((path, route["router"]))
+                if flask
+                else prefixes(path, route["router"], set())
+            )
+            for prefix, ok, proof in locations:
+                if flask:
+                    full = rule_path(prefix, route["url"])
+                    ok = ok and full.startswith("/")
+                else:
+                    full = prefix + (route["url"] or "?")
                 status = "confirmed" if ok and route["url"] is not None else "unresolved"
                 key = g.node(
                     path,

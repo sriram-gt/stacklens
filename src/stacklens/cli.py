@@ -8,6 +8,7 @@ import sqlalchemy as sa
 import typer
 from rich.console import Console
 
+from . import history as snapshots
 from . import ingest, queries
 from . import store as s
 from .graph import dependencies
@@ -62,6 +63,27 @@ def listing(json: bool = False):
 @app.command()
 def summary(path: Path, json: bool = False):
     output(lookup(path)["summary"], json)
+
+
+@app.command()
+def history(path: Path, snapshot: str = "", json: bool = False):
+    """List retained analysis summaries or inspect one using --snapshot ID."""
+    rid = lookup(path)["id"]
+    with s.db().connect() as c:
+        if snapshot:
+            try:
+                output(snapshots.snapshot(c, rid, snapshot), json)
+            except LookupError as exc:
+                raise typer.BadParameter("Snapshot not retained for this repository") from exc
+            return
+        records = snapshots.list_snapshots(c, rid)
+    if json:
+        output(records, True)
+    else:
+        for rec in records:
+            console.print(
+                f"{rec['id']}  {rec['files']} files  {rec['nodes']} nodes  {rec['edges']} edges"
+            )
 
 
 @app.command()

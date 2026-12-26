@@ -561,3 +561,28 @@ progress {
     flex-wrap: wrap;
   }
 }
+
+.graph-pages,
+.graph-pages form:not([hidden]),
+.graph-pages label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.graph-pages {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.graph-pages form {
+  flex-wrap: wrap;
+}
+.graph-pages :is(button, input, select) {
+  padding: 5px 7px;
+}
+.graph-pages input[type="number"] {
+  width: 6ch;
+}
