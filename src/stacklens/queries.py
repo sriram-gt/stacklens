@@ -27,6 +27,16 @@ def source(rid, path):
         return {"path": path, "text": text, "findings": findings}
 
 
+def _literal_rank(column, q, start):
+    """Rank literal matches without changing escape or case semantics."""
+    return sa.case(
+        (sa.func.lower(column) == q.lower(), start),
+        (column.istartswith(q, autoescape=True), start + 1),
+        (column.icontains(q, autoescape=True), start + 2),
+        else_=start + 3,
+    )
+
+
 def search(rid, q="", kind="", language="", offset=0, limit=50, content=False, method="", framework=""):
     if content:
         if not q:
@@ -37,7 +47,11 @@ def search(rid, q="", kind="", language="", offset=0, limit=50, content=False, m
         if language:
             stmt = stmt.where(files.c.language == language)
         results = []
-        for row in rows(stmt.order_by(files.c.path).offset(offset).limit(limit)):
+        # Favor paths that match the search term, then use the first occurrence
+        # as a deterministic relevance signal without changing literal matching.
+        rank = _literal_rank(files.c.path, q, 0)
+        position = sa.func.instr(sa.func.lower(files.c.text), q.lower())
+        for row in rows(stmt.order_by(rank, position, files.c.path).offset(offset).limit(limit)):
             text = row["text"]
             start = max(0, text.lower().find(q.lower()))
             results.append(
@@ -66,13 +80,22 @@ def search(rid, q="", kind="", language="", offset=0, limit=50, content=False, m
             e.path.in_(sa.select(files.c.path).where(files.c.repo == rid, files.c.language == language))
         )
     if q:
+        qualified = sa.func.json_extract(e.data, "$.meta.q")
         stmt = stmt.where(
             sa.or_(
                 e.name.icontains(q, autoescape=True),
                 e.path.icontains(q, autoescape=True),
-                sa.func.json_extract(e.data, "$.meta.q").icontains(q, autoescape=True),
+                qualified.icontains(q, autoescape=True),
             )
         )
+        # Exact and prefix name hits outrank contained name hits. Qualified
+        # names outrank incidental matches in a file path. Keep stable ties.
+        rank = sa.case(
+            (e.name.icontains(q, autoescape=True), _literal_rank(e.name, q, 0)),
+            (qualified.icontains(q, autoescape=True), _literal_rank(qualified, q, 3)),
+            else_=_literal_rank(e.path, q, 6),
+        )
+        stmt = stmt.order_by(rank)
     return [r["data"] for r in rows(stmt.order_by(e.name, e.id).offset(offset).limit(limit))]
 
 
