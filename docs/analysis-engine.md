@@ -18,4 +18,4 @@ Diagnostics compare the latest two published inventories. Change samples are cap
 
 ## Search and scale
 
-SQLite escaped substring search is the portable fallback used here. It returns one snippet per matching file, pages entity matches and supports language and type filters. This preserves partial identifiers and punctuation. It can scan the entire bounded snapshot. A future FTS index would help large trees. See [measurements](benchmarks.md).
+SQLite escaped substring search is the portable fallback used here. It ranks exact and prefix names above contained and path-only matches, returns one snippet per matching file, pages entity matches with stable ordering, and supports language and type filters. This preserves partial identifiers and punctuation. It can scan the entire bounded snapshot. A future FTS index would help large trees. See [measurements](benchmarks.md).

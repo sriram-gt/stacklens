@@ -85,8 +85,8 @@ Imports and symbols are resolved against the current snapshot. Calls, inferred e
 
 | Language | Evidence currently extracted |
 | --- | --- |
-| Python | Classes, functions, methods, decorators, scoped imports, bases, direct calls and conventional public exports |
-| JavaScript / JSX | Functions, methods, arrow bindings, classes, ES imports and exports, simple require calls, JSX references |
+| Python | Classes, functions, methods, decorators, scoped and dotted import bindings, bases, direct calls and conventional public exports |
+| JavaScript / JSX | Functions, methods, arrow bindings, classes, ES imports and explicit named barrel re-exports, simple require calls, JSX references |
 | TypeScript / TSX | JavaScript features plus interfaces, type aliases, selected inheritance and simple tsconfig wildcard paths |
 | Java | Classes, interfaces, methods, constructors, package declarations, explicit imports, annotations and simple references |
 | Prisma | Multiline models, scalar columns and selected relations via a dedicated schema parser |
@@ -131,7 +131,7 @@ For this checkout the Chromium test runtime was installed under .tools/browsers.
 
 ## Optional Docker quickstart
 
-From the checkout root with Docker Desktop running, use a throwaway token and keep its value private. These runtime commands still need verification with a working daemon.
+From the checkout root with Docker Desktop running, use a throwaway token and keep its value private. A Docker smoke check is configured in CI; see the implementation status for the verification record. For a disposable local container check, run `python scripts/docker_smoke.py` when port 7331 is free and Docker Compose is available.
 
 ```powershell
 $env:STACKLENS_TOKEN = [guid]::NewGuid().ToString("N")
@@ -156,10 +156,10 @@ Local source snapshots are stored unencrypted in ~/.stacklens unless STACKLENS_H
 | tests | Backend integration, security, semantic and graph fixtures |
 | scripts | Windows setup, build, test, serve and reproducible benchmarks |
 | docs | [Architecture](docs/architecture.md), [analysis](docs/analysis-engine.md), [graph](docs/graph-schema.md), [API](docs/api.md), [benchmarks](docs/benchmarks.md) and project tracker |
-| .github/workflows | Windows and Linux verification configuration |
+| .github/workflows | Windows, Linux and Docker smoke verification configuration |
 
 ## Roadmap
 
-Priorities are container and live model validation, stronger resource isolation, larger real-world corpus measurements, deeper cross-package and framework resolution, searchable history and additional accessible graph controls. New adapters require fixtures and explicit evidence rules. See [contributing](CONTRIBUTING.md) and [analyzer development](docs/analyzer-development.md).
+Priorities are container and live-model validation, stronger resource isolation, larger real-world corpus measurements, deeper cross-package/framework resolution, full-text search and retained snapshot history, and continued accessibility review. New adapters require fixtures and explicit evidence rules. See [contributing](CONTRIBUTING.md) and [analyzer development](docs/analyzer-development.md).
 
 Released under the [MIT license](LICENSE).
