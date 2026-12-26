@@ -4,11 +4,11 @@ import hashlib
 import ipaddress
 import os
 import re
-import shutil
 import socket
 import stat
 import subprocess
 import time
+import unicodedata
 import zipfile
 from itertools import islice
 from pathlib import Path
@@ -216,16 +216,37 @@ def extract(archive, root, tick):
         entries = z.infolist()
         if len(entries) > MAX_FILES:
             raise ValueError("Too many entries")
+        # Validate the complete tree before writing anything. Include implicit
+        # directories and use portable names so collisions are rejected even on Linux.
+        paths: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {}
+        explicit: set[tuple[str, ...]] = set()
         for i, e in enumerate(entries):
-            tick("extracting", i, len(entries))
-            parts = e.orig_filename.removesuffix("/").split("/")
+            tick("validating archive", i, len(entries))
+            parts = tuple(e.orig_filename.removesuffix("/").split("/"))
             kind = stat.S_IFMT(e.external_attr >> 16)
+            directory = e.is_dir()
             if (
                 kind not in (0, stat.S_IFREG, stat.S_IFDIR)
+                or (kind == stat.S_IFDIR and not directory)
+                or (kind == stat.S_IFREG and directory)
+                or (directory and e.file_size)
+                or bool(e.flag_bits & 1)
                 or len(parts) > 64
                 or not all(safe_name(s) for s in parts)
             ):
                 raise ValueError("Unsafe archive entry")
+            key = tuple(unicodedata.normalize("NFC", part.casefold()) for part in parts)
+            if key in explicit:
+                raise ValueError("Duplicate archive entry")
+            explicit.add(key)
+            for depth in range(1, len(parts) + 1):
+                prefix = key[:depth]
+                value = (parts[:depth], directory or depth < len(parts))
+                if prefix in paths and paths[prefix] != value:
+                    raise ValueError("Conflicting archive paths")
+                paths[prefix] = value
+                if len(paths) > MAX_FILES:
+                    raise ValueError("Archive entry limit exceeded (including directories)")
             target = root.joinpath(*parts)
             total += e.file_size
             if (
@@ -234,11 +255,31 @@ def extract(archive, root, tick):
                 or not target.resolve().is_relative_to(root)
             ):
                 raise ValueError("Archive limit or path violation")
-            if e.is_dir() or any(sensitive(x) or x.lower() == ".git" for x in parts):
+
+        written = 0
+        for i, e in enumerate(entries):
+            tick("extracting", i, len(entries))
+            parts = tuple(e.orig_filename.removesuffix("/").split("/"))
+            if e.is_dir() or any(sensitive(x) or x.lower() in EXCLUDE for x in parts):
                 continue
+            target = root.joinpath(*parts)
             target.parent.mkdir(parents=True, exist_ok=True)
+            copied = 0
             with z.open(e) as src, target.open("xb") as out:
-                shutil.copyfileobj(src, out, 65536)
+                try:
+                    while data := src.read(65536):
+                        tick("extracting", i, len(entries))
+                        copied += len(data)
+                        written += len(data)
+                        if copied > e.file_size or written > MAX_BYTES:
+                            raise ValueError("Archive extraction budget exceeded")
+                        out.write(data)
+                    if copied != e.file_size:
+                        raise ValueError("Archive entry size mismatch")
+                except BaseException:
+                    out.close()
+                    target.unlink(missing_ok=True)
+                    raise
 
 
 def git_host(url):
@@ -248,6 +289,23 @@ def git_host(url):
     if not m or url.endswith("."):
         raise ValueError("Use a public HTTPS owner/repository URL on GitHub, GitLab or Bitbucket")
     return m[1]
+
+
+def _clone_usage(root):
+    size = count = 0
+    for folder, dirs, files in os.walk(root):
+        count += len(dirs)
+        if count > MAX_FILES + 100:
+            raise ValueError("Git entry limit exceeded")
+        for name in files:
+            try:
+                size += (Path(folder) / name).stat().st_size
+            except FileNotFoundError:
+                pass
+            count += 1
+            if count > MAX_FILES + 100 or size > MAX_BYTES * 2:
+                raise ValueError("Git size limit exceeded")
+    return size
 
 
 def clone(url, root, tick):
@@ -307,20 +365,13 @@ def clone(url, root, tick):
     ) as proc:
         try:
             while True:
-                size = count = 0
-                for folder, _, files in os.walk(root):
-                    for name in files:
-                        try:
-                            size += (Path(folder) / name).stat().st_size
-                        except FileNotFoundError:
-                            pass
-                        count += 1
-                        if count > MAX_FILES + 100 or size > MAX_BYTES * 2:
-                            raise ValueError("Git size limit exceeded")
+                size = _clone_usage(root)
                 tick("cloning", size, MAX_BYTES * 2)
                 if time.monotonic() - start > 120:
                     raise ValueError("Git timeout")
                 if proc.poll() is not None:
+                    # The process may have written more during the scan.
+                    tick("cloning", _clone_usage(root), MAX_BYTES * 2)
                     break
                 time.sleep(0.2)
         finally:
@@ -330,7 +381,10 @@ def clone(url, root, tick):
                         ["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False
                     )
                 elif hasattr(os, "killpg"):
-                    os.killpg(proc.pid, 9)
+                    try:
+                        os.killpg(proc.pid, 9)
+                    except ProcessLookupError:
+                        pass
     if proc.returncode:
         raise ValueError("Git clone failed. Check public access, URL and TLS connectivity.")
 
