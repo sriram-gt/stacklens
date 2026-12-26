@@ -8,9 +8,15 @@ import networkx as nx
 from . import store as s
 
 
+def shapes_conflict(templates, shape, url):
+    """OpenAPI forbids equivalent paths with different template parameter names."""
+    return shape in templates and templates[shape] != url
+
+
 def openapi(ns):
     paths: dict = {}
     omitted = []
+    templates: dict[str, str] = {}
     for n in ns:
         if n["kind"] != "endpoint":
             continue
@@ -21,17 +27,25 @@ def openapi(ns):
             url = re.sub(r":(\w+)", r"{\1}", url)
         if m["framework"] == "Flask":
             url = re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", url)
+        names = re.findall(r"\{(\w+)\}", url)
+        shape = re.sub(r"\{\w+\}", "{}", url)
+        remainder = re.sub(r"\{\w+\}", "", url)
         if (
             n["status"] != "confirmed"
+            or method not in {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+            or len(names) != len(set(names))
+            or any(char in remainder for char in "{}")
+            or any(char.isspace() or ord(char) < 32 for char in url)
+            or shapes_conflict(templates, shape, url)
             or not url.startswith("/")
             or re.search(r"[()?*<>\\]", url)
             or method in paths.get(url, {})
         ):
             omitted.append(n["name"])
             continue
+        templates[shape] = url
         params = [
-            dict(name=k, required=True, schema={"type": "string"}, **{"in": "path"})
-            for k in re.findall(r"\{(\w+)\}", url)
+            dict(name=k, required=True, schema={"type": "string"}, **{"in": "path"}) for k in names
         ]
         paths.setdefault(url, {})[method] = dict(
             parameters=params,
