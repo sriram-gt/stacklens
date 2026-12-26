@@ -6,7 +6,7 @@ StackLens is a public, local-first developer preview in [sriram-gt/stacklens](ht
 
 | Area | Delivered and checked | Remaining scope |
 | --- | --- | --- |
-| Foundation | Windows setup, isolated environment, two lockfiles, SQLite WAL, Alembic baseline, CLI, authenticated native service and Vite proxy | Container build/startup and persistence smoke test in CI; no local Docker daemon available |
+| Foundation | Windows setup, isolated environment, two lockfiles, SQLite WAL, Alembic baseline, CLI, authenticated native service and Vite proxy | Container smoke test passed on Ubuntu CI; no local Docker daemon available |
 | Ingestion | Approved folder registration, ZIP upload and extraction, public GitHub clone, nested ignores, links, size limits, cancellation and atomic publication | Portable whole-tree ZIP preflight, chunk cancellation and bounded clone checks added; stronger OS isolation remains |
 | Syntax | Python, JS, JSX, TS, TSX and Java grammars loaded. Real code, aliases, calls, cycles, scope, malformed files, stable IDs and incremental add/edit/delete exercised | Explicit named barrel re-exports and dotted Python import resolution added (analyzer cache version 3); wildcard, package and dynamic semantics remain |
 | Frameworks | FastAPI, Flask, Express, React, SQLAlchemy, Prisma and narrow Spring Boot, Spring MVC and JPA patterns | Advanced framework patterns and additional adapters |
@@ -35,8 +35,9 @@ All command paths below are relative to the checkout root on Windows 11. See [de
 - Follow-up native Linux checks used Python 3.12.16 with the frozen dependency lock: Ruff and mypy (16 source files) passed, and all 62 backend pytest tests passed. The known FastAPI TestClient deprecation warning remains. The analyzer cache version was incremented to 3.
 - Frontend ESLint, two Vitest tests, strict TypeScript and production build passed. All three browser workflows passed using Chromium 158.0.8127.0 via the optional PLAYWRIGHT_CHROMIUM_EXECUTABLE setting (the pinned download was unavailable in the development environment). This included the new mobile and keyboard regression, full-stack evidence and incremental changes, and local import to graph.
 - Native CLI doctor, Harbor analysis and separate-process summary passed at cache version 3: 17 files, 63 nodes, 82 edges, two endpoints and four models. npm audit and pip-audit of exported locked runtime packages found no known vulnerabilities.
-- Docker and live-provider verification are not implied by these native tests.
+- [GitHub Actions run 51980976876](https://github.com/sriram-gt/stacklens/actions/runs/51980976876) passed the Docker smoke job at commit `7f86584`: build/startup, authenticated frontend and API, non-root execution, read-only source mount, Harbor indexing and index persistence after container recreation. Its cross-platform matrix did not complete because Ruff flagged nested context managers in the smoke regression tests; the lint correction requires fresh CI.
+- No live-provider requests have been validated.
 
 ## Exact next task
 
-Verify the new Docker smoke job and cross-platform CI on the follow-up commit. Fix any failures before calling container or browser behavior verified. Run the Docker quickstart in README.md on a machine with a working Docker daemon if needed. Then validate Ollama with a user-selected installed local model; external providers require explicit evidence consent. FTS, historical snapshot retention, deeper framework semantics, stronger OS isolation and scale/accessibility review remain follow-up work. See [security](security.md) and [limitations](limitations.md).
+Verify the latest cross-platform CI after the lint correction. The Docker smoke run already passed on Ubuntu CI; repeat on the latest commit. Run the Docker quickstart in README.md on a machine with a working Docker daemon if needed. Then validate Ollama with a user-selected installed local model; external providers require explicit evidence consent. FTS, historical snapshot retention, deeper framework semantics, stronger OS isolation and scale/accessibility review remain follow-up work. See [security](security.md) and [limitations](limitations.md).

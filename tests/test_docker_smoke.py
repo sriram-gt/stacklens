@@ -22,11 +22,13 @@ class DockerReadinessTests(unittest.TestCase):
             TimeoutError(),
             health,
         ]
-        with patch.object(smoke, "get_json", side_effect=transient) as get_json:
-            with patch.object(smoke.time, "sleep") as sleep:
-                self.assertEqual(smoke.wait_ready("test-only"), health)
-                self.assertEqual(get_json.call_count, 4)
-                self.assertEqual(sleep.call_count, 3)
+        with (
+            patch.object(smoke, "get_json", side_effect=transient) as get_json,
+            patch.object(smoke.time, "sleep") as sleep,
+        ):
+            self.assertEqual(smoke.wait_ready("test-only"), health)
+            self.assertEqual(get_json.call_count, 4)
+            self.assertEqual(sleep.call_count, 3)
 
     def test_permanent_http_error_is_not_retried(self):
         failure = HTTPError(smoke.BASE, 401, "Unauthorized", {}, None)
@@ -36,11 +38,13 @@ class DockerReadinessTests(unittest.TestCase):
             self.assertEqual(get_json.call_count, 1)
 
     def test_deadline_preserves_last_transport_error(self):
-        with patch.object(smoke, "get_json", side_effect=ConnectionResetError()):
-            with patch.object(smoke.time, "monotonic", side_effect=[0, 0, 121]):
-                with patch.object(smoke.time, "sleep"):
-                    with self.assertRaisesRegex(RuntimeError, "ConnectionResetError"):
-                        smoke.wait_ready("test-only")
+        with (
+            patch.object(smoke, "get_json", side_effect=ConnectionResetError()),
+            patch.object(smoke.time, "monotonic", side_effect=[0, 0, 121]),
+            patch.object(smoke.time, "sleep"),
+            self.assertRaisesRegex(RuntimeError, "ConnectionResetError"),
+        ):
+            smoke.wait_ready("test-only")
 
 
 if __name__ == "__main__":
