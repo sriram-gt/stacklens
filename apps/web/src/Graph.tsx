@@ -102,7 +102,9 @@ export function Inspector({ item, base }: { item: Item; base: string }) {
     <aside>
       <div className="row spread">
         <h3>Inspector</h3>
-        <button onClick={() => select()}>×</button>
+        <button aria-label="Close inspector" onClick={() => select()}>
+          ×
+        </button>
       </div>
       <span className="tag">{item.kind}</span>
       <h2>{item.name}</h2>
@@ -182,7 +184,9 @@ export function Explorer({ base }: { base: string }) {
   );
   const [depth, setDepth] = useState(2),
     [vertical, flip] = useState(false),
-    [expanded, expand] = useState(true);
+    [expanded, expand] = useState(true),
+    [list, setList] = useState(false),
+    [showLabels, setShowLabels] = useState(true);
   const [q, filter] = useState(""),
     [kind, setKind] = useState(""),
     [relation, setRel] = useState(""),
@@ -221,7 +225,10 @@ export function Explorer({ base }: { base: string }) {
         height: 68 + (expanded ? (n.meta.columns?.length || 0) * 24 : 0),
       }),
     );
-    data.edges.forEach((e) => g.setEdge(e.source!, e.target!));
+    data.edges.forEach((e) => {
+      if (e.source && e.target && g.hasNode(e.source) && g.hasNode(e.target))
+        g.setEdge(e.source, e.target);
+    });
     dagre.layout(g);
     return data.nodes.map((n) => {
       const b = g.node(n.id);
@@ -233,29 +240,39 @@ export function Explorer({ base }: { base: string }) {
       };
     });
   }, [data, vertical, expanded]);
+  const visibleIds = useMemo(() => new Set(layout.map((n) => n.id)), [layout]);
   const edges =
-    data?.edges.map((e) => ({
-      id: e.id,
-      source: e.source!,
-      target: e.target!,
-      label: e.kind.toLowerCase().replaceAll("_", " "),
-      style: {
-        stroke: e.status === "confirmed" ? "#577598" : "#cd9859",
-        strokeDasharray: e.status === "confirmed" ? "" : "5 4",
-      },
-      labelBgStyle: { fill: "#111821" },
-      labelStyle: { fill: "#b8c5d7", fontSize: 10 },
-      markerEnd: { type: MarkerType.ArrowClosed, color: "#7f9bbe" },
-    })) || [];
+    data?.edges
+      .filter(
+        (e) =>
+          e.source &&
+          e.target &&
+          visibleIds.has(e.source) &&
+          visibleIds.has(e.target),
+      )
+      .map((e) => ({
+        id: e.id,
+        source: e.source!,
+        target: e.target!,
+        label: showLabels
+          ? e.kind.toLowerCase().replaceAll("_", " ")
+          : undefined,
+        style: {
+          stroke: e.status === "confirmed" ? "#577598" : "#cd9859",
+          strokeDasharray: e.status === "confirmed" ? "" : "5 4",
+        },
+        labelBgStyle: { fill: "#111821" },
+        labelStyle: { fill: "#b8c5d7", fontSize: 10 },
+        markerEnd: { type: MarkerType.ArrowClosed, color: "#7f9bbe" },
+      })) || [];
   function svg() {
     const safe = (v: string) =>
       v.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+    const columns = (n: Item) => (expanded ? n.meta.columns || [] : []);
     const width = Math.max(1, ...layout.map((n) => n.position.x + 240)),
       height = Math.max(
         1,
-        ...layout.map(
-          (n) => n.position.y + 90 + (n.data.n.meta.columns?.length || 0) * 24,
-        ),
+        ...layout.map((n) => n.position.y + 90 + columns(n.data.n).length * 24),
       );
     const links = edges
       .map((e) => {
@@ -290,12 +307,9 @@ export function Explorer({ base }: { base: string }) {
               " " +
               p.y +
               ')"><rect width="210" height="' +
-              (60 + (n.meta.columns?.length || 0) * 24) +
+              (60 + columns(n).length * 24) +
               '" fill="#17202d" rx="7"/>' +
-              [
-                n.name,
-                ...(n.meta.columns || []).map((c) => c.name + " " + c.type),
-              ]
+              [n.name, ...columns(n).map((c) => c.name + " " + c.type)]
                 .map(
                   (t, i) =>
                     '<text x="10" y="' +
@@ -314,7 +328,7 @@ export function Explorer({ base }: { base: string }) {
   }
   return (
     <div className="workspace">
-      <section className="canvas">
+      <section className="canvas" aria-label="Graph explorer">
         <div className="tools">
           {focus ? (
             <>
@@ -338,6 +352,7 @@ export function Explorer({ base }: { base: string }) {
           ) : (
             mode !== "schema" && (
               <select
+                aria-label="Graph mode"
                 value={mode}
                 onChange={(e) => {
                   setMode(e.target.value);
@@ -353,6 +368,7 @@ export function Explorer({ base }: { base: string }) {
           )}
           {mode === "all" && (
             <select
+              aria-label="Node type"
               value={kind}
               onChange={(e) => {
                 setKind(e.target.value);
@@ -379,6 +395,7 @@ export function Explorer({ base }: { base: string }) {
           )}
           {!focus && (
             <input
+              aria-label="Filter graph by name"
               placeholder="Filter by name…"
               value={q}
               onChange={(e) => {
@@ -387,7 +404,14 @@ export function Explorer({ base }: { base: string }) {
               }}
             />
           )}
-          <select value={relation} onChange={(e) => setRel(e.target.value)}>
+          <select
+            aria-label="Relationship type"
+            value={relation}
+            onChange={(e) => {
+              setRel(e.target.value);
+              skip(0);
+            }}
+          >
             {[
               "",
               "IMPORTS",
@@ -406,15 +430,31 @@ export function Explorer({ base }: { base: string }) {
               </option>
             ))}
           </select>
-          <button title="Change layout" onClick={() => flip(!vertical)}>
+          <button
+            title="Change layout"
+            aria-label="Vertical graph layout"
+            aria-pressed={vertical}
+            disabled={list}
+            onClick={() => flip(!vertical)}
+          >
             <ArrowRightLeft />
           </button>
           {mode === "schema" && (
-            <button onClick={() => expand(!expanded)}>
+            <button aria-pressed={expanded} onClick={() => expand(!expanded)}>
               <Expand />
               Columns
             </button>
           )}
+          <button aria-pressed={list} onClick={() => setList(!list)}>
+            Node list
+          </button>
+          <button
+            aria-pressed={showLabels}
+            disabled={list}
+            onClick={() => setShowLabels(!showLabels)}
+          >
+            Edge labels
+          </button>
           <button onClick={svg} disabled={!layout.length}>
             <Download />
             SVG
@@ -424,6 +464,26 @@ export function Explorer({ base }: { base: string }) {
           <p>{error?.message || "Loading graph…"}</p>
         ) : !layout.length ? (
           <p className="pad">No matching graph entities.</p>
+        ) : list ? (
+          <div className="graph-list" aria-label="Visible graph nodes">
+            {data.nodes.map((n) => (
+              <button
+                key={n.id}
+                className="result"
+                aria-pressed={selected?.id === n.id}
+                onClick={() => select(n)}
+              >
+                <span className="tag">{n.kind}</span>
+                <div>
+                  <strong>{n.name}</strong>
+                  <code>
+                    {n.path} {n.path && "· L" + n.line}
+                  </code>
+                </div>
+                <small>{n.status}</small>
+              </button>
+            ))}
+          </div>
         ) : (
           <ReactFlow
             key={path + vertical + expanded}
@@ -469,7 +529,7 @@ export function Explorer({ base }: { base: string }) {
                 : "Potential indirect impact"}
           </div>
         )}
-        <footer>
+        <footer aria-live="polite">
           {layout.length} of {data?.total} nodes · {edges.length} links{" "}
           <span>━ Confirmed　┄ Inferred / unresolved</span>
           {data?.partial && "Partial view"}

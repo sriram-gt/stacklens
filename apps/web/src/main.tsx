@@ -166,7 +166,7 @@ function Import({ submit }: { submit: (job: Submission) => void }) {
 function App() {
   const { page, go } = useUI();
   const [rid, choose] = useState(localStorage.getItem("repo") || ""),
-    [small, shrink] = useState(false);
+    [small, shrink] = useState(() => window.innerWidth <= 950);
   const repos = useData<Repo[]>("/repos");
   const repo = repos.data?.find((r) => r.id === rid) || repos.data?.[0];
   const base = "/repos/" + repo?.id;
@@ -232,7 +232,10 @@ function App() {
   const title = page === "Import" || !repo ? "Import repository" : page;
   return (
     <div className={"shell " + (small ? "compact" : "")}>
-      <nav>
+      <a className="skip-link" href="#workspace-main">
+        Skip navigation
+      </a>
+      <nav id="workspace-nav" aria-label="Workspace navigation">
         <div className="brand">
           <Layers />
           <b>StackLens</b>
@@ -251,7 +254,11 @@ function App() {
             ))}
           </select>
         </div>
-        <button onClick={() => go("Import")} title="Import">
+        <button
+          onClick={() => go("Import")}
+          title="Import"
+          aria-label="Import repository"
+        >
           <Plus />
           <span>Import repository</span>
         </button>
@@ -273,6 +280,8 @@ function App() {
             )}
             <button
               title={name}
+              aria-label={name}
+              aria-current={page === name ? "page" : undefined}
               disabled={
                 !summary && name !== "Diagnostics" && name !== "Settings"
               }
@@ -290,9 +299,14 @@ function App() {
           Local workspace
         </small>
       </nav>
-      <main>
+      <main id="workspace-main" tabIndex={-1}>
         <header>
-          <button aria-label="Toggle sidebar" onClick={() => shrink(!small)}>
+          <button
+            aria-label="Toggle sidebar"
+            aria-expanded={!small}
+            aria-controls="workspace-nav"
+            onClick={() => shrink((value) => !value)}
+          >
             <PanelLeft />
           </button>
           <span>{repo?.name || "Workspace"}</span>
@@ -332,6 +346,7 @@ function App() {
             {job && (
               <div className="box stack">
                 <progress
+                  aria-label="Analysis progress"
                   value={job.total ? job.done : undefined}
                   max={job.total || 1}
                 />
