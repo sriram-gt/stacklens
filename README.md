@@ -88,7 +88,7 @@ Imports and symbols are resolved against the current snapshot. Calls, inferred e
 | --- | --- |
 | Python | Classes, functions, methods, decorators, scoped and dotted import bindings, bases, direct calls and conventional public exports |
 | JavaScript / JSX | Functions, methods, arrow bindings, classes, ES imports and explicit named barrel re-exports, simple require calls, JSX references |
-| TypeScript / TSX | JavaScript features plus interfaces, type aliases, selected inheritance and simple tsconfig wildcard paths |
+| TypeScript / TSX | JavaScript features plus interfaces, type aliases, selected inheritance, scoped tsconfig paths and literal local workspace exports |
 | Java | Classes, interfaces, methods, constructors, package declarations, explicit imports, annotations and simple references |
 | Prisma | Multiline models, scalar columns and selected relations via a dedicated schema parser |
 
@@ -105,7 +105,7 @@ Imports and symbols are resolved against the current snapshot. Calls, inferred e
 | Spring Boot / MVC | Imported application and controller annotations and literal verb mappings |
 | JPA | Imported entity, table, ID and column annotations on fields |
 
-Read the [limitations](docs/limitations.md) before relying on inferred behavior. A declaration cannot establish a deployed schema, installed dependency or live endpoint. The product never starts the analyzed project.
+Review the [source-mapping rules](docs/analysis-engine.md#typescript-paths-and-local-npm-workspaces) and [checks against pinned real-project source slices](docs/phase3-corpus.md). Read the [limitations](docs/limitations.md) before relying on inferred behavior. A declaration cannot establish a deployed schema, installed dependency or live endpoint. The product never starts the analyzed project.
 
 ## Development and tests
 

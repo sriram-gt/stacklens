@@ -8,55 +8,26 @@ import networkx as nx
 
 from . import VERSION
 from .flask_routes import BlueprintMounts, rule_path
+from .ts_paths import SourcePaths
+from .workspace import WorkspaceIndex
 
 
 def uid(*parts):
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:24]
 
 
-def resolve_path(files, path, module, py, aliases):
-    if py:
-        levels = len(module) - len(module.lstrip("."))
-        base = posix.dirname(path) if levels else ""
-        base = posix.join(base, "../" * (levels - 1), module[levels:].replace(".", "/"))
-        return next(
-            (
-                posix.normpath(base + s)
-                for s in (".py", "/__init__.py", ".pyi")
-                if posix.normpath(base + s) in files
-            ),
-            None,
-        )
-    bases = []
-    if module.startswith("."):
-        bases.append(posix.join(posix.dirname(path), module))
-    for folder, patterns in aliases.items():
-        if folder and not path.startswith(folder + "/"):
-            continue
-        for prefix, target in patterns.items():
-            if module.startswith(prefix):
-                bases.append(posix.join(folder, target + module[len(prefix) :]))
-    for base in bases:
-        for suffix in (
-            "",
-            ".ts",
-            ".tsx",
-            ".js",
-            ".jsx",
-            ".mts",
-            ".cts",
-            ".mjs",
-            ".cjs",
-            ".json",
-            "/index.ts",
-            "/index.tsx",
-            "/index.js",
-            "/index.jsx",
-        ):
-            full = posix.normpath(base + suffix)
-            if full in files:
-                return full
-    return None
+def python_path(files, path, module):
+    levels = len(module) - len(module.lstrip("."))
+    base = posix.dirname(path) if levels else ""
+    base = posix.join(base, "../" * (levels - 1), module[levels:].replace(".", "/"))
+    return next(
+        (
+            posix.normpath(base + suffix)
+            for suffix in (".py", "/__init__.py", ".pyi")
+            if posix.normpath(base + suffix) in files
+        ),
+        None,
+    )
 
 
 class Graph:
@@ -105,7 +76,7 @@ def build(rid, files, tick):
     g = Graph(rid)
     ids = {}
     symbols = defaultdict(list)
-    aliases = {}
+    source_paths = SourcePaths(files, WorkspaceIndex(files))
     models = defaultdict(list)
     for path, file in files.items():
         f = file["facts"]
@@ -119,8 +90,6 @@ def build(rid, files, tick):
             frameworks=f["frameworks"],
             coverage=file["status"],
         )
-        if f["aliases"]:
-            aliases[posix.dirname(path)] = f["aliases"]
         for s in f["symbols"]:
             key = g.node(path, **s)
             symbols[path, s["q"]].append(key)
@@ -163,12 +132,26 @@ def build(rid, files, tick):
         return keys[0] if len(keys) == 1 else None
 
     exports: dict[tuple, list] = defaultdict(list)
+    explicit_exports: set[tuple] = set()
 
     def exported(path, name, visited):
         key = (path, name)
         if key in visited or len(visited) >= 32:
             return None
         targets = symbols.get((path, name), [])
+        if (
+            path
+            and files[path]["language"] in {"JavaScript", "JSX", "TypeScript", "TSX"}
+            and key not in explicit_exports
+        ):
+            # A declaration in the indexed module is not necessarily exported.
+            # Named default declarations aren't named exports by themselves.
+            targets = [
+                t
+                for t in targets
+                if g.nodes[t]["meta"].get("exported")
+                and (name == "default" or not g.nodes[t]["meta"].get("default"))
+            ]
         aliases = exports.get(key, [])
         if (targets and aliases) or len(aliases) > 1:
             return None
@@ -207,22 +190,30 @@ def build(rid, files, tick):
     for path, file in files.items():
         py = file["language"] == "Python"
         for module, original, alias, line, scope in file["facts"]["imports"]:
-            other = (
-                unique(packages.get(module, []))
-                if file["language"] == "Java"
-                else resolve_path(files, path, module, py, aliases)
-            )
-            if py and original:
-                sub = resolve_path(
-                    files, path, module + ("" if module.endswith(".") else ".") + original, True, aliases
-                )
-                if sub:
-                    other, original = sub, ""
+            evidence = {}
+            if file["language"] == "Java":
+                other = unique(packages.get(module, []))
+            elif py:
+                other = python_path(files, path, module)
+                if original:
+                    sub = python_path(
+                        files, path, module + ("" if module.endswith(".") else ".") + original
+                    )
+                    if sub:
+                        other, original = sub, ""
+            else:
+                other, reason, config = source_paths.resolve(path, module)
+                evidence["resolution"] = reason
+                if config is not None:
+                    evidence["config"] = config
             if other:
                 bindings[path, scope, alias].append((other, original))
                 target = ids[other]
             else:
                 target = missing(path, module, line)
+                if alias and not py and file["language"] != "Java":
+                    # An unresolved binding still shadows outer or duplicate bindings.
+                    bindings[path, scope, alias].append(("", original))
             g.edge(
                 ids[path],
                 target,
@@ -232,18 +223,20 @@ def build(rid, files, tick):
                 "confirmed" if other else "unresolved",
                 binding=alias,
                 module=module,
+                **evidence,
             )
     # Build the export index before resolving references so multi-hop barrels work
     # independently of traversal order. An unresolved module stays unresolved.
     for path, file in files.items():
         for module, original, alias, line in file["facts"].get("reexports", []):
-            other = resolve_path(files, path, module, False, aliases) if module else None
+            other = source_paths.resolve(path, module)[0] if module else None
             if module and other is None:
                 # Preserve the alias as unresolved; never fall back to an unrelated declaration.
                 exports[path, alias].append(("", original, line))
                 continue
             # "export { foo }" where foo is already declared needs no alias.
             if module is None and original == alias and symbols[path, original]:
+                explicit_exports.add((path, alias))
                 for target in symbols[path, original]:
                     g.edge(ids[path], target, "EXPORTS", path, line)
                 continue
