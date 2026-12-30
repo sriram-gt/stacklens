@@ -157,6 +157,7 @@ def test_unchanged_importer_relinks_on_workspace_name_and_export_changes(project
 def test_failed_reanalysis_keeps_exported_graph_sources_and_history(project, monkeypatch):
     put(project, "app.ts", "import {run} from './lib';\nrun();\n")
     put(project, "lib.ts", "export function run() {}\n")
+    original_source = (project / "lib.ts").read_bytes().decode("utf-8")
     analyze(project)
     before = exported(project)
     history = cli("history", str(project), "--json")
@@ -171,7 +172,7 @@ def test_failed_reanalysis_keeps_exported_graph_sources_and_history(project, mon
     assert exported(project) == before
     assert cli("history", str(project), "--json") == history
     assert queries.source(rid, "app.ts")["text"].splitlines()[0] == "import {run} from './lib';"
-    assert queries.source(rid, "lib.ts")["text"] == "export function run() {}\n"
+    assert queries.source(rid, "lib.ts")["text"] == original_source
     with pytest.raises(LookupError):
         queries.source(rid, "moved.ts")
 
