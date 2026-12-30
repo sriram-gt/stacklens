@@ -9,6 +9,8 @@ from pathlib import PurePosixPath
 import yaml
 
 from .syntax import expr, field, literal, string, txt
+from .ts_paths import config_facts, unique_keys
+from .workspace import manifest_evidence
 
 METHODS = {"get", "post", "put", "patch", "delete", "options", "head"}
 
@@ -326,9 +328,20 @@ def manifests(file, f, *_):
     path = PurePosixPath(file["path"])
     text = file["text"]
     name = path.name
-    if name in ("package.json", "tsconfig.json", "package-lock.json"):
-        data = json.loads(text)
+    if name == "tsconfig.json":
+        f["tsconfig"] = config_facts(text)
+        if f["tsconfig"].get("error"):
+            f["warnings"].append(
+                "TypeScript config is invalid or unsupported for source-path resolution."
+            )
+    if name in ("package.json", "package-lock.json"):
+        data = (
+            json.loads(text, object_pairs_hook=unique_keys)
+            if name == "package.json"
+            else json.loads(text)
+        )
         if name == "package.json":
+            f["npm_workspace"] = manifest_evidence(data)
             f["roles"].append("Workspace" if "workspaces" in data else "Package")
             for group in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
                 for package, version in data.get(group, {}).items():
@@ -347,11 +360,6 @@ def manifests(file, f, *_):
                     f["packages"].append(
                         {"name": key.split("node_modules/")[-1], "resolved": pkg["version"]}
                     )
-        else:
-            opts = data.get("compilerOptions", {})
-            for key, targets in opts.get("paths", {}).items():
-                if key.endswith("*") and targets and targets[0].endswith("*"):
-                    f["aliases"][key[:-1]] = opts.get("baseUrl", ".") + "/" + targets[0][:-1]
     if name in ("requirements.txt", "pyproject.toml"):
         f["roles"].append("Package")
         requirements = (
